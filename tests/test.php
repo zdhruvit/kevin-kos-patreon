@@ -170,6 +170,12 @@ update_user_meta( $ana->ID, '_kkp_name', '<script>x</script>' );
 ob_start(); kkp_render_details( $ana ); $html = ob_get_clean();
 check( 'details are shown as escaped text, with no inputs', false !== strpos( $html, 'Gold, &quot;VIP&quot;, Silver' ) && false === strpos( $html, '<script' ) && false === strpos( $html, '<input' ) );
 
+/* Settings page */
+ob_start(); kkp_settings_page(); $page = ob_get_clean();
+$fields = true;
+foreach ( array_keys( KKP_SETTINGS ) as $key ) $fields = $fields && 1 === substr_count( $page, "name=\"kkp_settings[$key]\"" );
+check( 'settings page has every field once and prints no secret', $fields && false === strpos( $page, 'shh' ) && false === strpos( $page, 'r2' ) );
+
 /* Auto-update */
 $file = 'kevin-kos-patreon/kevin-kos-patreon.php';
 wp_clean_plugins_cache();
@@ -177,7 +183,7 @@ wp_update_plugins();
 $offer = get_site_transient( 'update_plugins' )->response[ $file ] ?? null;
 check( 'newer release is offered by WordPress', $offer && '9.9.9' === $offer->new_version && 'https://github.com/x.zip' === $offer->package );
 check( 'this plugin auto-updates, others are left alone', true === apply_filters( 'auto_update_plugin', null, $offer ) && null === apply_filters( 'auto_update_plugin', null, (object) array( 'plugin' => 'other/other.php' ) ) );
-$github['tag_name'] = 'v1.0.0';
+$github['tag_name'] = 'v' . get_plugin_data( WP_PLUGIN_DIR . '/' . $file )['Version'];
 delete_site_transient( 'update_plugins' );
 wp_update_plugins();
 check( 'same version is not offered', ! isset( get_site_transient( 'update_plugins' )->response[ $file ] ) );

@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Kevin Kos Patreon Sync
  * Description:       Syncs Patreon members into WordPress customers, by button and by webhook.
- * Version:           1.0.0
+ * Version:           1.0.1
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Update URI:        https://github.com/zdhruvit/kevin-kos-patreon
@@ -85,7 +85,7 @@ function kkp_api( $path, $query, $may_refresh = true ) {
 		return kkp_api( $path, $query, false );
 	}
 	if ( 401 === $code ) {
-		return new WP_Error( 'kkp_auth', 'Patreon rejected the access token and it could not be refreshed. Paste new tokens from the Patreon Clients page.', array( 'status' => 401 ) );
+		return new WP_Error( 'kkp_auth', 'Patreon rejected the access token and it could not be renewed. Paste a new access token in Settings > Patreon Sync.', array( 'status' => 401 ) );
 	}
 
 	$body = json_decode( wp_remote_retrieve_body( $res ), true );
@@ -417,7 +417,19 @@ add_action( 'wp_ajax_kkp_sync', function () {
 } );
 
 function kkp_settings_page() {
-	$s = kkp_settings();
+	$s      = kkp_settings();
+	$renews = $s['refresh_token'] && $s['client_id'] && $s['client_secret'];
+	$field  = function ( $key, $help = '' ) use ( $s ) {
+		printf(
+			'<tr><th scope="row"><label for="kkp-%1$s">%2$s</label></th><td><input type="password" class="regular-text" autocomplete="new-password" id="kkp-%1$s" name="kkp_settings[%1$s]" placeholder="%3$s">%4$s</td></tr>',
+			esc_attr( $key ),
+			esc_html( KKP_SETTINGS[ $key ] ),
+			$s[ $key ] ? 'Saved. Leave blank to keep it' : '',
+			$help ? '<p class="description">' . wp_kses_post( $help ) . '</p>' : ''
+		);
+	};
+	$clients  = '<a href="https://www.patreon.com/portal/registration/register-clients" target="_blank" rel="noopener">Patreon &rsaquo; Clients &amp; API Keys</a>';
+	$webhooks = '<a href="https://www.patreon.com/portal/registration/register-webhooks" target="_blank" rel="noopener">Patreon &rsaquo; Webhooks</a>';
 	?>
 	<div class="wrap">
 		<h1>Patreon Sync</h1>
@@ -428,28 +440,21 @@ function kkp_settings_page() {
 		<p id="kkp-status" role="status"><?php echo $s['access_token'] ? '' : 'Save your access token below to turn this on.'; ?></p>
 
 		<h2>Patreon connection</h2>
-		<p>Copy these from <a href="https://www.patreon.com/portal/registration/register-clients" target="_blank" rel="noopener">Patreon &rsaquo; Clients &amp; API Keys</a>. The refresh token, client ID and client secret let the plugin renew the access token when it expires.</p>
 		<form method="post" action="options.php">
 			<?php settings_fields( 'kkp' ); ?>
 			<table class="form-table">
-				<?php foreach ( KKP_SETTINGS as $key => $label ) : ?>
-					<tr>
-						<th scope="row"><label for="kkp-<?php echo esc_attr( $key ); ?>"><?php echo esc_html( $label ); ?></label></th>
-						<td>
-							<input type="password" class="regular-text" autocomplete="new-password"
-								id="kkp-<?php echo esc_attr( $key ); ?>" name="kkp_settings[<?php echo esc_attr( $key ); ?>]"
-								placeholder="<?php echo $s[ $key ] ? 'Saved. Leave blank to keep it' : ''; ?>">
-							<?php if ( 'webhook_secret' === $key ) : ?>
-								<p class="description">
-									Create a webhook at <a href="https://www.patreon.com/portal/registration/register-webhooks" target="_blank" rel="noopener">Patreon &rsaquo; Webhooks</a>
-									pointing to <code><?php echo esc_html( rest_url( 'kkp/v1/webhook' ) ); ?></code>,<br>
-									tick all six <code>members:</code> triggers, then paste its secret here.
-								</p>
-							<?php endif; ?>
-						</td>
-					</tr>
-				<?php endforeach; ?>
+				<?php
+				$field( 'access_token', "All you need to sync. Copy it from $clients." );
+				$field( 'webhook_secret', 'Optional. Adds new pledges and sign-ups automatically.<br>Create a webhook at ' . $webhooks . ' pointing to <code>' . esc_html( rest_url( 'kkp/v1/webhook' ) ) . '</code>, tick all six <code>members:</code> triggers, then paste its secret here.' );
+				?>
 			</table>
+			<details>
+				<summary><strong>Renew the access token automatically</strong> (optional, <?php echo $renews ? 'on' : 'off'; ?>)</summary>
+				<p>Patreon access tokens expire. Fill in all three and the plugin renews the token itself; otherwise paste a new one above when syncing stops. They are on the same <?php echo wp_kses_post( $clients ); ?> page.</p>
+				<table class="form-table">
+					<?php array_map( $field, array( 'refresh_token', 'client_id', 'client_secret' ) ); ?>
+				</table>
+			</details>
 			<?php submit_button( 'Save connection' ); ?>
 		</form>
 	</div>

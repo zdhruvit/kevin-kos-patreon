@@ -5,9 +5,10 @@ WordPress plugin that copies Patreon members into WordPress customers, by button
 ## Set up
 
 1. Upload `kevin-kos-patreon.zip` from the latest release in **Plugins > Add New > Upload**.
-2. In **Settings > Patreon Sync**, paste the access token, refresh token, client ID and client secret from [Patreon's API keys page](https://www.patreon.com/portal/registration/register-clients).
+2. In **Settings > Patreon Sync**, paste the creator access token from [Patreon's API keys page](https://www.patreon.com/portal/registration/register-clients). That is all a sync needs.
 3. Click **Sync all members**.
-4. Create a [Patreon webhook](https://www.patreon.com/portal/registration/register-webhooks) with the URL shown on the settings page, tick all six `members:` triggers, and paste its secret into the settings page.
+4. For automatic updates, create a [Patreon webhook](https://www.patreon.com/portal/registration/register-webhooks) with the URL shown on the settings page, tick all six `members:` triggers, and paste its secret into the settings page.
+5. Optional: fill in **Renew the access token automatically**, so syncing doesn't stop when the token expires.
 
 ## How members are matched
 
