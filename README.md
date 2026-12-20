@@ -19,6 +19,13 @@ WordPress plugin that copies Patreon members into WordPress customers, by button
 - **Pledge end date** is when the pledge was cancelled. Patreon has no such field, so it comes from the pledge history or the cancellation webhook. It is empty for active pledges.
 - After a cancellation, **Tiers** keeps the last tier pledged to.
 
+## Values other plugins can read
+
+- User meta `_kkp_active_tiers`: array of whole-number Patreon tier IDs the member is entitled to right now. Empty or missing means none. Patreon may include its free tier, so check for specific IDs.
+- Option `kkp_tiers`: array of tier ID => title for the campaign, refreshed by each full sync.
+
+Use these for access checks, not `_kkp_tiers`, which keeps the last tier after a cancellation.
+
 ## Release a new version
 
 Change `Version:` in `kevin-kos-patreon.php`, commit, then push a matching tag:

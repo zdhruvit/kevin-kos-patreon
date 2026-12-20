@@ -29,8 +29,8 @@ function member( $id, $name, $email, $status, $start, $tiers = array(), $events 
 	);
 }
 $included = array(
-	array( 'type' => 'tier', 'id' => 't1', 'attributes' => array( 'title' => 'Gold, "VIP"' ) ),
-	array( 'type' => 'tier', 'id' => 't2', 'attributes' => array( 'title' => 'Silver' ) ),
+	array( 'type' => 'tier', 'id' => '101', 'attributes' => array( 'title' => 'Gold, "VIP"' ) ),
+	array( 'type' => 'tier', 'id' => '102', 'attributes' => array( 'title' => 'Silver' ) ),
 	// Deliberately listed newest first.
 	array( 'type' => 'pledge-event', 'id' => 'e2', 'attributes' => array( 'type' => 'pledge_delete', 'date' => '2025-03-01T00:00:00+00:00', 'tier_title' => 'Silver' ) ),
 	array( 'type' => 'pledge-event', 'id' => 'e1', 'attributes' => array( 'type' => 'pledge_start', 'date' => '2024-01-01T00:00:00+00:00', 'tier_title' => 'Silver' ) ),
@@ -51,7 +51,10 @@ add_filter( 'pre_http_request', function ( $pre, $args, $url ) use ( &$api, &$in
 	}
 	if ( 'Bearer ' . $api['token'] !== $args['headers']['Authorization'] ) return $reply( 401, array() );
 	parse_str( parse_url( $url, PHP_URL_QUERY ) ?? '', $q );
-	if ( preg_match( '#/v2/campaigns$#', parse_url( $url, PHP_URL_PATH ) ) ) return $reply( 200, array( 'data' => array( array( 'id' => '42', 'type' => 'campaign' ) ) ) );
+	if ( preg_match( '#/v2/campaigns$#', parse_url( $url, PHP_URL_PATH ) ) ) return $reply( 200, array(
+		'data'     => array( array( 'id' => '42', 'type' => 'campaign', 'relationships' => array( 'tiers' => array( 'data' => array( array( 'type' => 'tier', 'id' => '101' ), array( 'type' => 'tier', 'id' => '102' ) ) ) ) ) ),
+		'included' => 'tiers' === ( $q['include'] ?? '' ) && 'title' === ( $q['fields']['tier'] ?? '' ) ? array_merge( $included, array( array( 'type' => 'tier', 'id' => '999', 'attributes' => array( 'title' => 'Other campaign' ) ) ) ) : array(),
+	) );
 	if ( preg_match( '#/v2/campaigns/42/members$#', parse_url( $url, PHP_URL_PATH ) ) ) {
 		$page = (int) ( $q['page']['cursor'] ?? 0 );
 		$all  = array_chunk( array_values( $api['members'] ), 2 );
@@ -114,10 +117,10 @@ check( 'blank fields keep saved secrets', 'shh' === kkp_sanitize_settings( array
 // An administrator whose email matches a patron.
 $admin = wp_insert_user( array( 'user_login' => 'boss', 'user_pass' => 'x', 'user_email' => 'boss@x.test', 'role' => 'administrator', 'display_name' => 'Boss' ) );
 $api['members'] = array(
-	A => member( A, "Ana O'Neil \\ Smith", 'Ana@x.test', 'active_patron', '2024-05-01T00:00:00+00:00', array( 't1', 't2' ) ),
+	A => member( A, "Ana O'Neil \\ Smith", 'Ana@x.test', 'active_patron', '2024-05-01T00:00:00+00:00', array( '101', '102' ) ),
 	B => member( B, 'Bob', 'bob@x.test', 'former_patron', null, array(), array( 'e2', 'e1' ) ),
-	C => member( C, 'Hidden', null, 'active_patron', '2024-05-01T00:00:00+00:00', array( 't1' ) ),
-	D => member( D, 'Patreon Boss', 'boss@x.test', 'active_patron', '2024-05-01T00:00:00+00:00', array( 't2' ) ),
+	C => member( C, 'Hidden', null, 'active_patron', '2024-05-01T00:00:00+00:00', array( '101' ) ),
+	D => member( D, 'Patreon Boss', 'boss@x.test', 'active_patron', '2024-05-01T00:00:00+00:00', array( '102' ) ),
 );
 
 /* Full sync */
@@ -126,6 +129,9 @@ check( 'expired token is refreshed once and saved', 1 === $api['refreshes'] && '
 check( 'all pages synced: 2 created, 1 matched, 1 without email', array( 'created' => 2, 'updated' => 1, 'skipped' => 1, 'failed' => 0 ) === $sum );
 check( 'name survives quotes and backslashes', "Ana O'Neil \\ Smith" === meta( A, '_kkp_name' ) );
 check( 'all tier titles stored', array( 'Gold, "VIP"', 'Silver' ) === meta( A, '_kkp_tiers' ) );
+check( 'active tier IDs are whole numbers', array( 101, 102 ) === meta( A, '_kkp_active_tiers' ) );
+check( 'cancelled member: no active tiers, last tier still shown', array() === meta( B, '_kkp_active_tiers' ) && array( 'Silver' ) === meta( B, '_kkp_tiers' ) );
+check( "sync stores this campaign's tier list only", array( 101 => 'Gold, "VIP"', 102 => 'Silver' ) === get_option( 'kkp_tiers' ) );
 check( 'active pledge has no end date', '' === meta( A, '_kkp_end' ) );
 check( 'end date, start date and last tier come from history', '2025-03-01T00:00:00+00:00' === meta( B, '_kkp_end' ) && '2024-01-01T00:00:00+00:00' === meta( B, '_kkp_start' ) && array( 'Silver' ) === meta( B, '_kkp_tiers' ) );
 check( 'new accounts get the customer role', array( get_role( 'customer' ) ? 'customer' : 'subscriber' ) === kkp_find_user( A )->roles );
@@ -171,12 +177,19 @@ check( 'Patreon email still recorded', 'attacker@x.test' === meta( D, '_kkp_emai
 
 /* Webhooks */
 $new = '43ca69c3-ebea-4b9a-8fac-e4a837873254';
-$api['members'][ $new ] = member( $new, 'New Person', 'new@x.test', 'active_patron', '2026-01-01T00:00:00+00:00', array( 't2' ) );
+$api['members'][ $new ] = member( $new, 'New Person', 'new@x.test', 'active_patron', '2026-01-01T00:00:00+00:00', array( '102' ) );
 check( 'forged signature is refused', 401 === hook( 'members:create', $api['members'][ $new ], 'shh', str_repeat( '0', 32 ) ) && ! kkp_find_user( $new ) );
 check( 'missing signature is refused', 401 === hook( 'members:create', $api['members'][ $new ], 'shh', '' ) );
 check( 'signed signup creates the customer', 200 === hook( 'members:create', $api['members'][ $new ] ) && 'New Person' === meta( $new, '_kkp_name' ) );
 hook( 'members:pledge:create', $api['members'][ $new ] );
 check( 'repeat events do not duplicate', 1 === count( get_users( array( 'meta_key' => '_kkp_id', 'meta_value' => $new ) ) ) );
+
+check( 'webhook signup stores the active tier', array( 102 ) === meta( $new, '_kkp_active_tiers' ) );
+$api['members'][ $new ]['relationships']['currently_entitled_tiers']['data'] = array( array( 'type' => 'tier', 'id' => '101' ) );
+hook( 'members:pledge:update', $api['members'][ $new ] );
+check( 'changing tier replaces the ID', array( 101 ) === meta( $new, '_kkp_active_tiers' ) );
+$api['members'][ $new ]['relationships']['currently_entitled_tiers']['data'] = array( array( 'type' => 'tier', 'id' => '102' ) );
+hook( 'members:pledge:update', $api['members'][ $new ] );
 
 $old_payload = $api['members'][ $new ];
 $api['members'][ $new ]['attributes']['patron_status'] = 'former_patron';
@@ -185,6 +198,7 @@ hook( 'members:pledge:delete', $old_payload );
 $end = meta( $new, '_kkp_end' );
 check( 'cancelling sets the end date and keeps the tier', abs( time() - strtotime( $end ) ) < 60 && array( 'Silver' ) === meta( $new, '_kkp_tiers' ) );
 hook( 'members:update', $api['members'][ $new ] );
+check( 'cancelling by webhook removes active tiers', array() === meta( $new, '_kkp_active_tiers' ) );
 check( 'later update keeps the end date', $end === meta( $new, '_kkp_end' ) );
 sync_all();
 check( 'full sync without history keeps a known end date', $end === meta( $new, '_kkp_end' ) );
@@ -200,6 +214,10 @@ $api['down'] = true;
 check( 'Patreon outage asks for a retry', 503 === hook( 'members:update', $old_payload ) );
 $api['down'] = false;
 unset( $api['members'][ A ] );
+check( 'unknown member on an update event changes nothing', 200 === hook( 'members:update', member( A, '', '', null, null ) ) && array( 101, 102 ) === meta( A, '_kkp_active_tiers' ) );
+update_user_meta( kkp_find_user( A )->ID, '_kkp_end', '2026-01-01T00:00:00+00:00' ); // Already ended: tiers must still be emptied.
+check( 'deleted member loses active tiers and keeps the last tier', 200 === hook( 'members:delete', member( A, '', '', null, null ) ) && array() === meta( A, '_kkp_active_tiers' ) && array( 'Gold, "VIP"', 'Silver' ) === meta( A, '_kkp_tiers' ) );
+delete_user_meta( kkp_find_user( A )->ID, '_kkp_end' );
 check( 'deleted member gets an end date', 200 === hook( 'members:delete', member( A, '', '', null, null ) ) && '' !== meta( A, '_kkp_end' ) );
 check( 'other events and odd payloads are ignored', 200 === hook( 'posts:publish', array( 'type' => 'post', 'id' => '1' ) ) && 200 === hook( 'members:update', array( 'type' => 'member', 'id' => '../campaigns' ) ) );
 
@@ -256,7 +274,7 @@ wp_update_plugins();
 check( 'same version is not offered', ! isset( get_site_transient( 'update_plugins' )->response[ $file ] ) );
 
 kkp_uninstall();
-check( 'uninstall removes stored secrets', false === get_option( 'kkp_settings' ) );
+check( 'uninstall removes stored secrets and the tier list', false === get_option( 'kkp_settings' ) && false === get_option( 'kkp_tiers' ) );
 echo $fails ? "\n$fails FAILED\n" : "\nALL PASSED\n";
 if ( $fails ) {
 	throw new Exception( "$fails checks failed" );

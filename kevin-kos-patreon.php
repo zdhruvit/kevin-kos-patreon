@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Kevin Kos Patreon Sync
  * Description:       Syncs Patreon members into WordPress customers, by button and by webhook.
- * Version:           1.0.3
+ * Version:           1.0.4
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Update URI:        https://github.com/zdhruvit/kevin-kos-patreon
@@ -42,6 +42,7 @@ register_uninstall_hook( __FILE__, 'kkp_uninstall' );
 function kkp_uninstall() {
 	delete_option( 'kkp_settings' );
 	delete_option( 'kkp_campaign_id' );
+	delete_option( 'kkp_tiers' );
 }
 
 function kkp_settings() {
@@ -198,6 +199,8 @@ function kkp_parse_member( $member, $included ) {
 		'start'  => ( $attr['pledge_relationship_start'] ?? '' ) ?: $start,
 		'end'    => $end,
 		'tiers'  => $tiers ?: array_filter( array( $last_tier ) ),
+		// Current entitlements only, never the fallback above: other plugins grant access from this.
+		'active' => array_map( 'intval', array_column( $member['relationships']['currently_entitled_tiers']['data'] ?? array(), 'id' ) ),
 	);
 }
 
@@ -309,6 +312,7 @@ function kkp_save_member( $m, $full, $ended_now = false ) {
 			'_kkp_status' => sanitize_text_field( $m['status'] ),
 			'_kkp_start'  => sanitize_text_field( $m['start'] ),
 			'_kkp_end'    => sanitize_text_field( $end ),
+			'_kkp_active_tiers' => $m['active'], // Written even when empty, which is what removes access.
 		);
 		if ( $m['tiers'] ) {
 			$meta['_kkp_tiers'] = array_map( 'sanitize_text_field', $m['tiers'] );
@@ -321,7 +325,7 @@ function kkp_save_member( $m, $full, $ended_now = false ) {
 }
 
 function kkp_fetch_campaign_id() {
-	$campaigns = kkp_api( 'campaigns', array() );
+	$campaigns = kkp_api( 'campaigns', array( 'include' => 'tiers', 'fields[tier]' => 'title' ) );
 	if ( is_wp_error( $campaigns ) ) {
 		return $campaigns;
 	}
@@ -331,6 +335,16 @@ function kkp_fetch_campaign_id() {
 		return new WP_Error( 'kkp_campaign', 'This Patreon token has no campaign.' );
 	}
 	update_option( 'kkp_campaign_id', $id, false );
+
+	// Tier ID => title, read by the calculators plugin.
+	$own   = array_column( $campaigns['data'][0]['relationships']['tiers']['data'] ?? array(), 'id' );
+	$tiers = array();
+	foreach ( $campaigns['included'] ?? array() as $item ) {
+		if ( 'tier' === $item['type'] && ( ! $own || in_array( $item['id'], $own, true ) ) ) {
+			$tiers[ (int) $item['id'] ] = sanitize_text_field( $item['attributes']['title'] ?? '' );
+		}
+	}
+	update_option( 'kkp_tiers', $tiers, false );
 	return $id;
 }
 
@@ -401,8 +415,11 @@ function kkp_webhook( WP_REST_Request $req ) {
 				return new WP_Error( 'kkp_retry', 'Could not reach Patreon.', array( 'status' => 503 ) ); // Patreon retries.
 			}
 			$user = kkp_find_user( $id );
-			if ( $delete && $user && ! get_user_meta( $user->ID, '_kkp_end', true ) ) {
-				update_user_meta( $user->ID, '_kkp_end', gmdate( 'c' ) );
+			if ( $delete && $user ) {
+				update_user_meta( $user->ID, '_kkp_active_tiers', array() );
+				if ( ! get_user_meta( $user->ID, '_kkp_end', true ) ) {
+					update_user_meta( $user->ID, '_kkp_end', gmdate( 'c' ) );
+				}
 			}
 			continue;
 		}
