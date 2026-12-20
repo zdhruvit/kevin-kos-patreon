@@ -1,0 +1,19 @@
+# Push a tag like v1.0.1 to publish a version. Sites update themselves from the release.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag must match the plugin's Version header
+        run: grep -qE "^ \* Version: +${GITHUB_REF_NAME#v}$" kevin-kos-patreon.php
+      - run: php -l kevin-kos-patreon.php
+      - run: git archive --prefix=kevin-kos-patreon/ -o kevin-kos-patreon.zip HEAD kevin-kos-patreon.php
+      - run: gh release create "$GITHUB_REF_NAME" kevin-kos-patreon.zip --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

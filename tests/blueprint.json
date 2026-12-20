@@ -1,0 +1,6 @@
+{
+  "steps": [
+    { "step": "activatePlugin", "pluginPath": "kevin-kos-patreon/kevin-kos-patreon.php" },
+    { "step": "runPHP", "code": "<?php ob_start(); try { require '/wordpress/wp-content/plugins/kevin-kos-patreon/tests/test.php'; } finally { file_put_contents('/wordpress/wp-content/plugins/kevin-kos-patreon/tests/result.txt', ob_get_clean()); }" }
+  ]
+}

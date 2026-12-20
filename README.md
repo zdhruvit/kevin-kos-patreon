@@ -1,0 +1,36 @@
+# Kevin Kos Patreon Sync
+
+WordPress plugin that copies Patreon members into WordPress customers, by button and by webhook.
+
+## Set up
+
+1. Upload `kevin-kos-patreon.zip` from the latest release in **Plugins > Add New > Upload**.
+2. In **Settings > Patreon Sync**, paste the access token, refresh token, client ID and client secret from [Patreon's API keys page](https://www.patreon.com/portal/registration/register-clients).
+3. Click **Sync all members**.
+4. Create a [Patreon webhook](https://www.patreon.com/portal/registration/register-webhooks) with the URL shown on the settings page, tick all six `members:` triggers, and paste its secret into the settings page.
+
+## How members are matched
+
+- By Patreon member ID, then by email. Otherwise a new account is created, with the `customer` role if WooCommerce is active and `subscriber` if not.
+- An existing account's login email, name and role are never changed.
+- Members whose email Patreon doesn't share are skipped and counted.
+- **Pledge end date** is when the pledge was cancelled. Patreon has no such field, so it comes from the pledge history or the cancellation webhook. It is empty for active pledges.
+- After a cancellation, **Tiers** keeps the last tier pledged to.
+
+## Release a new version
+
+Change `Version:` in `kevin-kos-patreon.php`, commit, then push a matching tag:
+
+```bash
+git tag v1.0.1 && git push origin v1.0.1
+```
+
+GitHub Actions builds the release. WordPress checks for updates about twice a day and installs it. The repository must be public, because sites download the release without logging in.
+
+## Test
+
+Runs in a throwaway WordPress with Patreon and GitHub mocked. Results go to `tests/result.txt`.
+
+```bash
+npx @wp-playground/cli run-blueprint --mount="$PWD:/wordpress/wp-content/plugins/kevin-kos-patreon" --blueprint=tests/blueprint.json; cat tests/result.txt
+```

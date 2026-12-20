@@ -1,0 +1,5 @@
+# Contains live Patreon and Wix tokens
+code.gs
+*.zip
+.DS_Store
+tests/result.txt
