@@ -57,6 +57,21 @@ add_filter( 'pre_http_request', function ( $pre, $args, $url ) use ( &$api, &$in
 		$all  = array_chunk( array_values( $api['members'] ), 2 );
 		return $reply( 200, array( 'data' => $all[ $page ] ?? array(), 'included' => $included, 'meta' => array( 'pagination' => array( 'cursors' => array( 'next' => isset( $all[ $page + 1 ] ) ? (string) ( $page + 1 ) : null ), 'total' => count( $api['members'] ) ) ) ) );
 	}
+	if ( preg_match( '#/v2/webhooks(/\d+)?$#', parse_url( $url, PHP_URL_PATH ), $w ) ) {
+		$sent = json_decode( $args['body'] ?? '', true )['data'] ?? null;
+		$api['calls'][] = $args['method'];
+		if ( $api['hook_error'] ?? 0 ) return $reply( $api['hook_error'], array( 'errors' => array( array( 'detail' => 'Nope <b>' ) ) ) );
+		if ( 'POST' === $args['method'] ) {
+			$api['posted'] = $sent;
+			$api['hooks']['7'] = array( 'type' => 'webhook', 'id' => '7', 'attributes' => $sent['attributes'] + array( 'secret' => 'from-patreon', 'paused' => false, 'num_consecutive_times_failed' => 0, 'last_attempted_at' => null ) );
+			return $reply( 201, array( 'data' => $api['hooks']['7'] ) );
+		}
+		if ( 'PATCH' === $args['method'] ) {
+			$api['hooks'][ trim( $w[1], '/' ) ]['attributes']['paused'] = $sent['attributes']['paused'];
+			return $reply( 200, array( 'data' => array() ) );
+		}
+		return $reply( 200, array( 'data' => array_values( $api['hooks'] ) ) );
+	}
 	$id = basename( parse_url( $url, PHP_URL_PATH ) );
 	if ( ! isset( $api['members'][ $id ] ) ) return $reply( 404, array() );
 	$m = $api['members'][ $id ];
@@ -116,6 +131,26 @@ check( 'end date, start date and last tier come from history', '2025-03-01T00:00
 check( 'new accounts get the customer role', array( get_role( 'customer' ) ? 'customer' : 'subscriber' ) === kkp_find_user( A )->roles );
 check( 'second sync creates nothing', 0 === sync_all()['created'] );
 
+/* Usernames */
+$u = kkp_find_user( A );
+check( 'username is the email, and the public author slug does not reveal it', 'ana@x.test' === $u->user_login && false === strpos( $u->user_nicename, 'ana' ) );
+check( 'existing account keeps its own username', 'boss' === get_userdata( $admin )->user_login );
+wp_set_password( 'pw', $u->ID );
+check( 'customer can log in with it', wp_authenticate( 'ana@x.test', 'pw' ) instanceof WP_User );
+$wpdb->update( $wpdb->users, array( 'user_login' => 'patreon_' . A ), array( 'ID' => $u->ID ) );
+clean_user_cache( $u->ID );
+sync_all();
+check( 'accounts from older versions are renamed by a sync', 'ana@x.test' === get_userdata( $u->ID )->user_login );
+wp_insert_user( array( 'user_login' => 'taken@x.test', 'user_pass' => 'x', 'user_email' => 'someone@x.test' ) );
+$long  = str_repeat( 'a', 58 ) . '@x.test';
+$logins = array();
+foreach ( array( 'plus+tag@x.test', 'taken@x.test', $long ) as $i => $email ) {
+	$id = "5{$i}ca69c3-ebea-4b9a-8fac-e4a837873254";
+	kkp_save_member( kkp_parse_member( member( $id, 'U', $email, 'active_patron', null ), array() ), true );
+	$logins[] = kkp_find_user( $id )->user_login;
+}
+check( 'plus addresses work; taken or overlong ones keep the generated name', 'plus+tag@x.test' === $logins[0] && 0 === strpos( $logins[1], 'patreon_51' ) && 0 === strpos( $logins[2], 'patreon_52' ) );
+
 /* Account takeover: a patron changes their Patreon email after being matched to an admin */
 $api['members'][ D ]['attributes']['email'] = 'attacker@x.test';
 sync_all();
@@ -170,11 +205,32 @@ update_user_meta( $ana->ID, '_kkp_name', '<script>x</script>' );
 ob_start(); kkp_render_details( $ana ); $html = ob_get_clean();
 check( 'details are shown as escaped text, with no inputs', false !== strpos( $html, 'Gold, &quot;VIP&quot;, Silver' ) && false === strpos( $html, '<script' ) && false === strpos( $html, '<input' ) );
 
+/* Webhook section */
+wp_set_current_user( 0 ); // Patreon is never logged in; WordPress answers 403 instead of 401 if it is.
+$mine = rest_url( 'kkp/v1/webhook' );
+$api['hooks'] = array( '5' => array( 'type' => 'webhook', 'id' => '5', 'attributes' => array( 'uri' => 'https://other.test/<script>', 'triggers' => array( 'posts:publish' ), 'paused' => true, 'secret' => 'not-ours' ) ) );
+$html = kkp_webhook_section();
+check( 'other webhooks are listed, escaped, and ours is offered', false !== strpos( $html, 'other.test/&lt;script&gt;' ) && false !== strpos( $html, 'data-webhook="create"' ) && false === strpos( $html, 'data-webhook="resume"' ) );
+check( "another site's secret is neither saved nor shown", 'shh' === kkp_settings()['webhook_secret'] && false === strpos( $html, 'not-ours' ) );
+$html = kkp_webhook_section( 'create' );
+check( 'create sends our URL, campaign and all six triggers', $mine === $api['posted']['attributes']['uri'] && KKP_TRIGGERS === $api['posted']['attributes']['triggers'] && '42' === $api['posted']['relationships']['campaign']['data']['id'] );
+check( "Patreon's secret is saved, not shown, and tokens are kept", 'from-patreon' === kkp_settings()['webhook_secret'] && 'good' === kkp_settings()['access_token'] && false === strpos( $html, 'from-patreon' ) && false !== strpos( $html, 'Connected.' ) );
+check( 'a webhook signed with that secret is accepted', 200 === hook( 'members:update', $api['members'][ B ], 'from-patreon' ) && 401 === hook( 'members:update', $api['members'][ B ], 'shh' ) );
+$api['calls'] = array(); kkp_webhook_section( 'create' );
+check( 'creating twice does not add a second webhook', array( 'GET' ) === $api['calls'] );
+$api['hooks']['7']['attributes']['paused'] = true;
+check( 'paused webhook offers to unpause', false !== strpos( kkp_webhook_section(), 'data-webhook="resume"' ) );
+check( 'unpausing works and leaves other webhooks alone', false !== strpos( kkp_webhook_section( 'resume' ), 'Connected.' ) && false === $api['hooks']['7']['attributes']['paused'] && true === $api['hooks']['5']['attributes']['paused'] );
+$api['hooks']['7']['attributes']['secret'] = 'rotated'; kkp_webhook_section();
+check( 'a changed secret is picked up', 'rotated' === kkp_settings()['webhook_secret'] );
+$api['hook_error'] = 403; $err = kkp_webhook_section( 'create' ); $api['hook_error'] = 0;
+check( "Patreon's refusal is reported", is_wp_error( $err ) && false !== strpos( $err->get_error_message(), '403' ) );
+
 /* Settings page */
 ob_start(); kkp_settings_page(); $page = ob_get_clean();
 $fields = true;
-foreach ( array_keys( KKP_SETTINGS ) as $key ) $fields = $fields && 1 === substr_count( $page, "name=\"kkp_settings[$key]\"" );
-check( 'settings page has every field once and prints no secret', $fields && false === strpos( $page, 'shh' ) && false === strpos( $page, 'r2' ) );
+foreach ( array( 'access_token', 'refresh_token', 'client_id', 'client_secret' ) as $key ) $fields = $fields && 1 === substr_count( $page, "name=\"kkp_settings[$key]\"" );
+check( 'settings page has every field once and prints no secret', $fields && false === strpos( $page, 'rotated' ) && false === strpos( $page, 'r2' ) );
 
 /* Auto-update */
 $file = 'kevin-kos-patreon/kevin-kos-patreon.php';
