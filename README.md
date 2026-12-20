@@ -13,7 +13,7 @@ WordPress plugin that copies Patreon members into WordPress customers, by button
 ## How members are matched
 
 - By Patreon member ID, then by email. Otherwise a new account is created, with the `customer` role if WooCommerce is active and `subscriber` if not.
-- New accounts use their email as the username. Accounts created before 1.0.2 (`patreon_<ID>`) are renamed on the next sync.
+- New accounts use their email as the username and their Patreon name as the nickname. Older versions used `patreon_<ID>`; the next sync replaces it.
 - An existing account's username, login email, name and role are never changed.
 - Members whose email Patreon doesn't share are skipped and counted.
 - **Pledge end date** is when the pledge was cancelled. Patreon has no such field, so it comes from the pledge history or the cancellation webhook. It is empty for active pledges.

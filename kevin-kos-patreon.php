@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Kevin Kos Patreon Sync
  * Description:       Syncs Patreon members into WordPress customers, by button and by webhook.
- * Version:           1.0.2
+ * Version:           1.0.3
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Update URI:        https://github.com/zdhruvit/kevin-kos-patreon
@@ -205,19 +205,46 @@ function kkp_find_user( $member_id ) {
 	return get_users( array( 'meta_key' => '_kkp_id', 'meta_value' => $member_id, 'number' => 1 ) )[0] ?? false;
 }
 
-// Accounts are inserted as patreon_<member id>, then renamed here to their email. That keeps the
-// email out of user_nicename, which is public in author URLs, and also renames accounts made
-// before 1.0.2. WordPress has no API for changing a username, hence the direct query.
+// True for the patreon_<member id> placeholder that accounts are first inserted with.
+function kkp_is_generated( $value ) {
+	return 0 === strpos( $value, 'patreon_' ) && wp_is_uuid( substr( $value, 8 ) );
+}
+
+// Public in author URLs, so it is built from the name and never from the email.
+function kkp_slug( $name ) {
+	return trim( substr( sanitize_title( sanitize_user( $name, true ) ), 0, 45 ), '-' ) ?: 'member';
+}
+
+// Swaps the placeholder for the email. WordPress has no API for changing a username, and
+// wp_insert_user() strips "+" from new ones, hence the direct query.
 function kkp_email_as_username( $user ) {
 	global $wpdb;
-	$email     = $user->user_email;
-	$generated = 0 === strpos( $user->user_login, 'patreon_' ) && wp_is_uuid( substr( $user->user_login, 8 ) );
+	$email = $user->user_email;
 	// user_login holds 60 characters, and a name sanitize_user() alters could never log in.
-	if ( ! $generated || ! $email || strlen( $email ) > 60 || sanitize_user( $email ) !== $email || username_exists( $email ) ) {
+	if ( ! kkp_is_generated( $user->user_login ) || ! $email || strlen( $email ) > 60 || sanitize_user( $email ) !== $email || username_exists( $email ) ) {
 		return;
 	}
 	$wpdb->update( $wpdb->users, array( 'user_login' => $email ), array( 'ID' => $user->ID ) );
 	clean_user_cache( $user );
+}
+
+// Versions before 1.0.3 left the placeholder in the nickname and author slug.
+function kkp_fix_old_names( $user, $name ) {
+	$fix = array();
+	if ( kkp_is_generated( $user->nickname ) ) {
+		$fix['nickname'] = $name;
+	}
+	if ( kkp_is_generated( $user->user_nicename ) ) {
+		$fix['user_nicename'] = kkp_slug( $name );
+		// The slug was the last sign that this plugin created the account, so keep a record.
+		update_user_meta( $user->ID, '_kkp_created', 1 );
+	}
+	if ( 'Patreon member' === $user->display_name ) {
+		$fix['display_name'] = $name;
+	}
+	if ( $fix ) {
+		wp_update_user( wp_slash( array( 'ID' => $user->ID ) + $fix ) );
+	}
 }
 
 /**
@@ -239,21 +266,25 @@ function kkp_save_member( $m, $full, $ended_now = false ) {
 			}
 			$parts = explode( ' ', $name, 2 );
 			$id    = wp_insert_user( wp_slash( array(
-				'user_login'   => 'patreon_' . $m['id'],
-				'user_pass'    => wp_generate_password( 24 ),
-				'user_email'   => $email,
-				'display_name' => $name ?: 'Patreon member',
-				'first_name'   => $parts[0],
-				'last_name'    => $parts[1] ?? '',
-				'role'         => get_role( 'customer' ) ? 'customer' : 'subscriber',
+				'user_login'    => 'patreon_' . $m['id'],
+				'user_pass'     => wp_generate_password( 24 ),
+				'user_email'    => $email,
+				'user_nicename' => kkp_slug( $name ),
+				'nickname'      => $name ?: 'Member',
+				'display_name'  => $name ?: 'Member',
+				'first_name'    => $parts[0],
+				'last_name'     => $parts[1] ?? '',
+				'role'          => get_role( 'customer' ) ? 'customer' : 'subscriber',
 			) ) );
 			if ( is_wp_error( $id ) ) {
 				return 'failed';
 			}
+			update_user_meta( $id, '_kkp_created', 1 );
 			$user   = get_userdata( $id );
 			$result = 'created';
 		}
 
+		kkp_fix_old_names( $user, $name ?: 'Member' );
 		kkp_email_as_username( $user );
 
 		// An existing account's login email, name and role are never touched: copying a Patreon
