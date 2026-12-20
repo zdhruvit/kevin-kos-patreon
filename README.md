@@ -22,7 +22,7 @@ WordPress plugin that copies Patreon members into WordPress customers, by button
 Change `Version:` in `kevin-kos-patreon.php`, commit, then push a matching tag:
 
 ```bash
-git tag v1.0.1 && git push origin v1.0.1
+git tag -a v1.0.1 -m "v1.0.1" && git push origin v1.0.1
 ```
 
 GitHub Actions builds the release. WordPress checks for updates about twice a day and installs it. The repository must be public, because sites download the release without logging in.
